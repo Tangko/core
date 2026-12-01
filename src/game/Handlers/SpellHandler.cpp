@@ -254,6 +254,22 @@ void WorldSession::HandleCastSpellOpcode(WorldPackets::Spell::CastSpell const& p
     if (!spellInfo)
         return;
 
+    if (packet.spellId == 75 && _player->IsDarkRanger())
+    {
+        if (_player->HasSpell(35006))
+        {
+            Unit* autoTarget = packet.targets.getUnitTarget();
+            if (!autoTarget)
+                autoTarget = _player->GetVictim();
+            if (!autoTarget)
+                if (Unit* sel = _player->GetMap()->GetUnit(_player->GetSelectionGuid()))
+                    autoTarget = sel;
+            if (autoTarget)
+                _player->CastSpell(autoTarget, 35006, false);
+        }
+        return;
+    }
+
     // not have spell in spellbook or spell passive and not casted by client
     if (!_player->HasActiveSpell(packet.spellId) || spellInfo->IsPassiveSpell())
     {
@@ -331,6 +347,12 @@ void WorldSession::HandleCancelAuraOpcode(WorldPackets::Spell::CancelAura const&
 
     SpellEntry const* spellInfo = sSpellMgr.GetSpellEntry(packet.spellId);
     if (!spellInfo)
+        return;
+
+    // 1.5.1 has no SPELL_ATTR_NO_AURA_CANCEL (its bit 31 is CAN_BREAK_ON_DAMAGE), so a buff
+    // that must not be right-click-cancelled is refused by spell id here. 34006 is the
+    // double-XP buff, removed only by the script in Player.cpp.
+    if (packet.spellId == 34006)
         return;
 
     if (!spellInfo->IsManuallyCancelableAura())

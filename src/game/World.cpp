@@ -2003,15 +2003,18 @@ void World::Update(uint32 diff)
     // The UPDATE itself allows at most one drop per 12h window (last_price_change_time),
     // so running it often is safe and survives server restarts.
     {
-        static uint32 goldTimeDecayTimer = 300000;   // fire on the first update after startup
+        static uint32 goldTimeDecayTimer = 60000;    // first check ~1 min after startup (DB ready), then every 5 min
         goldTimeDecayTimer += diff;
         if (goldTimeDecayTimer >= 300000)
         {
             goldTimeDecayTimer = 0;
 
-            uint32 priceBefore = 0;
-            if (std::unique_ptr<QueryResult> res = LoginDatabase.Query("SELECT current_price FROM gold_time_price WHERE id = 1"))
-                priceBefore = res->Fetch()[0].GetUInt32();
+            // Write the log row first (pre-update price), then apply the decay.
+            LoginDatabase.Execute(
+                "INSERT INTO gold_time_log (account_id, player_name, change_type, price_before, price_after, change_value) "
+                "SELECT NULL, NULL, 'TIME', current_price, current_price - 1, -1 FROM gold_time_price "
+                "WHERE id = 1 AND last_purchase_time < UNIX_TIMESTAMP() - 43200 "
+                "AND last_price_change_time < UNIX_TIMESTAMP() - 43200 AND current_price > 400");
 
             LoginDatabase.Execute(
                 "UPDATE gold_time_price SET current_price = GREATEST(current_price - 1, 400), "
@@ -2020,17 +2023,6 @@ void World::Update(uint32 diff)
                 "AND last_price_change_time < UNIX_TIMESTAMP() - 43200 "
                 "AND current_price > 400");
 
-            uint32 priceAfter = 0;
-            if (std::unique_ptr<QueryResult> res = LoginDatabase.Query("SELECT current_price FROM gold_time_price WHERE id = 1"))
-                priceAfter = res->Fetch()[0].GetUInt32();
-
-            if (priceAfter && priceAfter != priceBefore)
-            {
-                sLog.Out(LOG_BASIC, LOG_LVL_MINIMAL, "[GOLD TIME] price decayed %u -> %u (no purchase for 12h)", priceBefore, priceAfter);
-                LoginDatabase.PExecute(
-                    "INSERT INTO gold_time_log (account_id, player_name, change_type, price_before, price_after, change_value) "
-                    "VALUES (NULL, NULL, 'TIME', %u, %u, -1)", priceBefore, priceAfter);
-            }
         }
     }
 

@@ -158,6 +158,8 @@ void WorldSession::SendTrainerList(ObjectGuid guid)
     TrainerSpellData const* cSpells = unit->GetTrainerSpells();
     TrainerSpellData const* tSpells = unit->GetTrainerTemplateSpells();
 
+
+
     if (!cSpells && !tSpells)
     {
         sLog.Out(LOG_BASIC, LOG_LVL_DEBUG, "WORLD: SendTrainerList - Training spells not found for %s", guid.GetString().c_str());
@@ -168,7 +170,7 @@ void WorldSession::SendTrainerList(ObjectGuid guid)
     GetPlayer()->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_INTERACTING_CANCELS);
 
     uint32 maxcount = (cSpells ? cSpells->spellList.size() : 0) + (tSpells ? tSpells->spellList.size() : 0);
-    uint32 trainer_type = cSpells && cSpells->trainerType ? cSpells->trainerType : (tSpells ? tSpells->trainerType : 0);
+    uint32 trainer_type = ci->trainer_type;   // 以 NPC 自身训练师类型为准（武器大师=2），否则客户端会过滤掉列表
 
     std::string strTitle;
     if (TrainerGreetingLocale const* trainerGreeting = sObjectMgr.GetTrainerGreetingLocale(guid.GetEntry()))
@@ -218,8 +220,7 @@ void WorldSession::SendTrainerList(ObjectGuid guid)
 
             uint32 triggerSpell = sSpellMgr.GetSpellEntry(tSpell->spell)->EffectTriggerSpell[0];
 
-            if (!_player->IsSpellFitByClassAndRace(triggerSpell))
-                continue;
+            if (!_player->IsSpellFitByClassAndRace(triggerSpell) && !(_player->GetRace() == RACE_UNDEAD && _player->GetClass() == CLASS_HUNTER && (triggerSpell == 201 || triggerSpell == 5011))) continue;
 
             TrainerSpellState state = _player->GetTrainerSpellState(tSpell);
 
@@ -249,8 +250,7 @@ void WorldSession::SendTrainerList(ObjectGuid guid)
 
             uint32 triggerSpell = sSpellMgr.GetSpellEntry(tSpell->spell)->EffectTriggerSpell[0];
 
-            if (!_player->IsSpellFitByClassAndRace(triggerSpell))
-                continue;
+            if (!_player->IsSpellFitByClassAndRace(triggerSpell) && !(_player->GetRace() == RACE_UNDEAD && _player->GetClass() == CLASS_HUNTER && (triggerSpell == 201 || triggerSpell == 5011))) continue;
 
             TrainerSpellState state = _player->GetTrainerSpellState(tSpell);
 

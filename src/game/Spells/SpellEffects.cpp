@@ -28,6 +28,10 @@
 #include "World.h"
 #include "ObjectMgr.h"
 #include "SpellMgr.h"
+#include "CellImpl.h"
+#include "GridNotifiersImpl.h"
+#include "GridNotifiers.h"
+#include "DarkRangerSkeleton.h"
 #include "Player.h"
 #include "Spell.h"
 #include "DynamicObject.h"
@@ -51,6 +55,61 @@
 #include "Utilities/Random.h"
 #include "ScriptMgr.h"
 #include "SocialMgr.h"
+// ===== 黑暗游侠：女妖印记（全局共享层数） =====
+namespace
+{
+    struct DrMarkInfo { uint8 stacks; time_t expire; };
+    std::map<uint64, DrMarkInfo> g_drMarks;
+    std::map<uint64, time_t> g_drMarkCd;
+
+    void DrAddMark(Unit* target)
+    {
+        if (!target) return;
+        time_t now = time(nullptr);
+        DrMarkInfo info; info.stacks = 1; info.expire = now + 12;
+        g_drMarks[target->GetObjectGuid().GetRawValue()] = info;
+    }
+
+    uint8 DrGetMarks(Unit* target)
+    {
+        if (!target) return 0;
+        time_t now = time(nullptr);
+        uint64 guid = target->GetObjectGuid().GetRawValue();
+        auto it = g_drMarks.find(guid);
+        if (it == g_drMarks.end() || it->second.expire <= now) return 0;
+        // (no mark)
+        return it->second.stacks;
+    }
+
+    // all=false 消耗 1 层；all=true 消耗全部。返回消耗层数
+    uint8 DrConsumeMarks(Player* player, Unit* target, bool all)
+    {
+        if (!player || !target) return 0;
+        time_t now = time(nullptr);
+        uint64 pguid = player->GetObjectGuid().GetRawValue();
+        uint64 tguid = target->GetObjectGuid().GetRawValue();
+        auto it = g_drMarks.find(tguid);
+        if (it == g_drMarks.end() || it->second.expire <= now) return 0;
+
+        if (!all)
+        {
+            auto cd = g_drMarkCd.find(pguid);
+            if (cd != g_drMarkCd.end() && cd->second + 1 > now) return 0;
+            g_drMarkCd[pguid] = now;
+        }
+        uint8 consumed = all ? it->second.stacks : 1;
+        if (all) it->second.stacks = 0;
+        else it->second.stacks--;
+
+        if (it->second.stacks == 0)
+        {
+            g_drMarks.erase(it);
+            target->RemoveAurasDueToSpell(35002);
+        }
+        return consumed;
+    }
+}
+
 
 using namespace Spells;
 using ExecuteLogInfo = WorldPackets::Spell::SpellLogExecute::ExecuteLogInfo;
@@ -304,16 +363,119 @@ void Spell::EffectEnvironmentalDMG(SpellEffectIndex effIdx)
 }
 
 void Spell::EffectSchoolDMG(SpellEffectIndex effect_idx)
-{
+{    float drMulti = 1.0f;
+
+    if (m_casterUnit && m_casterUnit->GetTypeId() == TYPEID_PLAYER && unitTarget)
+    {
+        Player* drP = (Player*)m_casterUnit;
+        if (m_spellInfo->Id == 35001)
+        {
+            if (DrGetMarks(unitTarget) > 0 && DrConsumeMarks(drP, unitTarget, true) > 0)
+                drP->EnergizeBySpell(drP, 35002, 10, POWER_MANA);
+        }
+        else if (m_spellInfo->Id == 35004)
+        {
+            if (DrGetMarks(unitTarget) > 0 && DrConsumeMarks(drP, unitTarget, true) > 0)
+            {
+                if (DrSkeletonCount(drP) >= 2)
+                {
+                    DrSkeletonExtend(drP, 6, 12);
+                }
+                else
+                {
+                float sx = unitTarget->GetPositionX() + frand(-2.0f, 2.0f);
+                float sy = unitTarget->GetPositionY() + frand(-2.0f, 2.0f);
+                float sz = unitTarget->GetPositionZ();
+                if (Creature* sk = drP->SummonCreature(20001, sx, sy, sz, unitTarget->GetOrientation(), TEMPSUMMON_TIMED_COMBAT_OR_DEAD_DESPAWN, 12000))
+                {
+                    sk->SetLevel(drP->GetLevel());
+                    sk->InitStatsForLevel();
+                    sk->SetFactionTemporary(drP->GetFactionTemplateId());
+                    sk->SetOwnerGuid(drP->GetObjectGuid());
+                    sk->SetCreatorGuid(drP->GetObjectGuid());
+                    uint32 hp = uint32(float(drP->GetMaxHealth()) * 0.1f);
+                    if (hp < 1) hp = 1;
+                    sk->SetMaxHealth(hp);
+                    sk->SetHealth(hp);
+                    sk->SetArmor(int32(float(drP->GetArmor()) * 0.1f));
+                    float dmin = float(drP->GetWeaponDamageRange(BASE_ATTACK, MINDAMAGE)) * 0.5f;
+                    float dmax = float(drP->GetWeaponDamageRange(BASE_ATTACK, MAXDAMAGE)) * 0.5f;
+                    if (dmin <= 0.0f) dmin = 1.0f;
+                    if (dmax <= dmin) dmax = dmin + 1.0f;
+                    sk->SetFloatValue(UNIT_FIELD_MINDAMAGE, dmin);
+                    sk->SetFloatValue(UNIT_FIELD_MAXDAMAGE, dmax);
+                    sk->SetBaseWeaponDamage(BASE_ATTACK, MINDAMAGE, dmin);
+                    sk->SetBaseWeaponDamage(BASE_ATTACK, MAXDAMAGE, dmax);
+                    sk->Attack(unitTarget, true);
+                    sk->AddThreat(unitTarget, 1.0f);
+                    sk->SetInCombatWith(unitTarget);
+                    unitTarget->SetInCombatWith(sk);
+                    sk->GetMotionMaster()->MoveChase(unitTarget);
+                    DrSkeletonRegister(sk->GetObjectGuid(), drP, 12);
+                }
+            
+                }
+            }
+        }
+
+    }
+
+    // 哀恸箭：消耗全部暗影能量，每点 +1% 伤害
+    if (m_spellInfo->Id == 35003 && m_casterUnit && m_casterUnit->GetTypeId() == TYPEID_PLAYER)
+    {
+        Player* pDr = (Player*)m_casterUnit;
+        uint32 energy = pDr->GetPower(POWER_MANA);
+        pDr->SetPower(POWER_MANA, 0);
+        uint32 wmin = pDr->GetWeaponDamageRange(RANGED_ATTACK, MINDAMAGE);
+        uint32 wmax = pDr->GetWeaponDamageRange(RANGED_ATTACK, MAXDAMAGE);
+        if (wmax < wmin) wmax = wmin;
+        float spd = float(pDr->GetAttackTime(RANGED_ATTACK)) / 1000.0f;
+        float ap = float(pDr->GetTotalAttackPowerValue(RANGED_ATTACK));
+        int32 base = urand(wmin, wmax) + int32(ap / 14.0f * 2.8f) + int32(pDr->GetAmmoDPS() * spd);
+        float mult = 1.0f + 0.01f * float(energy);
+        damage = int32(float(base) * mult);
+    }
+
+    // 凋零射击：伤害 = 远程武器伤害 x1.5（暗影），命中回 10 能量
+    if (m_spellInfo->Id == 35001 && m_casterUnit && m_casterUnit->GetTypeId() == TYPEID_PLAYER)
+    {
+        uint32 wmin = m_casterUnit->GetWeaponDamageRange(RANGED_ATTACK, MINDAMAGE);
+        uint32 wmax = m_casterUnit->GetWeaponDamageRange(RANGED_ATTACK, MAXDAMAGE);
+        if (wmax < wmin) wmax = wmin;
+        float drSpeed = float(m_casterUnit->GetAttackTime(RANGED_ATTACK)) / 1000.0f;
+        float drAp = float(m_casterUnit->GetTotalAttackPowerValue(RANGED_ATTACK));
+        int32 drAmmo = int32(((Player*)m_casterUnit)->GetAmmoDPS() * drSpeed);
+        Player* drPlayer = (Player*)m_casterUnit;
+        if (Item* drAmmoItem = drPlayer->GetItemByPos(INVENTORY_SLOT_BAG_0, 18))
+            drAmmo = int32(float(drAmmoItem->GetProto()->Damage[0].DamageMin) * drSpeed);
+        int32 drBase = urand(wmin, wmax) + int32(drAp / 14.0f * 2.8f) + drAmmo;
+        damage = int32(float(drBase) * 0.8f);
+    }
+    // 黑暗之箭：消耗 20 能量，武器伤害 110% 暗影
+
     if (unitTarget && unitTarget->IsAlive())
     {
         if (damage >= 0)
-            m_damage += damage;
+            m_damage += int32(float(damage) * drMulti);
+        if (m_spellInfo->Id == 35001 && m_damage > 0 && m_casterUnit && m_casterUnit->GetTypeId() == TYPEID_PLAYER)
+            m_casterUnit->EnergizeBySpell(m_casterUnit, 35001, 10, POWER_MANA);
     }
 }
 
 void Spell::EffectDummy(SpellEffectIndex effIdx)
 {
+    // 女妖之嚎：10 码内敌人减速 90%，持续 3 秒
+    if (m_spellInfo->Id == 35005 && m_casterUnit)
+    {
+        std::list<Unit*> targets;
+        MaNGOS::AnyUnfriendlyUnitInObjectRangeCheck check(m_casterUnit, m_casterUnit, 10.0f);
+        MaNGOS::UnitListSearcher<MaNGOS::AnyUnfriendlyUnitInObjectRangeCheck> searcher(targets, check);
+        Cell::VisitAllObjects(m_casterUnit, searcher, 10.0f);
+        for (Unit* t : targets)
+            m_casterUnit->CastSpell(t, 35090, true);
+        return;
+    }
+
     if (!unitTarget && !gameObjTarget && !itemTarget && !corpseTarget)
         return;
 
@@ -1660,8 +1822,86 @@ void Spell::EffectTeleportUnits(SpellEffectIndex effIdx)
     }
 }
 
+
+
+
+struct DrSkeletonEntry { uint64 owner; time_t expire; };
+std::map<uint64, DrSkeletonEntry> g_drSkeletons;
+
+void DrSkeletonPrune()
+{
+    time_t now = time(nullptr);
+    for (auto it = g_drSkeletons.begin(); it != g_drSkeletons.end(); )
+    {
+        if (it->second.expire + 60 < now) it = g_drSkeletons.erase(it);
+        else ++it;
+    }
+}
+
+uint32 DrSkeletonCount(Player* owner)
+{
+    if (!owner) return 0;
+    DrSkeletonPrune();
+    uint64 og = owner->GetObjectGuid().GetRawValue();
+    uint32 n = 0;
+    for (auto it = g_drSkeletons.begin(); it != g_drSkeletons.end(); )
+    {
+        if (it->second.owner != og) { ++it; continue; }
+        Creature* c = owner->GetMap()->GetCreature(ObjectGuid(it->first));
+        if (!c || !c->IsAlive())
+        {
+            it = g_drSkeletons.erase(it);
+            continue;
+        }
+        n++;
+        ++it;
+    }
+    return n;
+}
+
+void DrSkeletonRemove(ObjectGuid const& guid)
+{
+    g_drSkeletons.erase(guid.GetRawValue());
+}
+
+void DrSkeletonRegister(ObjectGuid const& guid, Player* owner, uint32 durationSec)
+{
+    if (!owner) return;
+    DrSkeletonEntry e; e.owner = owner->GetObjectGuid().GetRawValue();
+    e.expire = time(nullptr) + durationSec;
+    g_drSkeletons[guid.GetRawValue()] = e;
+}
+
+bool DrSkeletonShouldDespawn(ObjectGuid const& guid)
+{
+    auto it = g_drSkeletons.find(guid.GetRawValue());
+    if (it == g_drSkeletons.end()) return false;
+    return it->second.expire <= time(nullptr);
+}
+
+void DrSkeletonExtend(Player* owner, uint32 addSec, uint32 capSec)
+{
+    if (!owner) return;
+    DrSkeletonPrune();
+    uint64 og = owner->GetObjectGuid().GetRawValue();
+    time_t now = time(nullptr);
+    for (auto& kv : g_drSkeletons)
+    {
+        if (kv.second.owner != og) continue;
+        time_t cap = now + capSec;
+        time_t ne = kv.second.expire + addSec;
+        if (ne > cap) ne = cap;
+        kv.second.expire = ne;
+    }
+}
+
+
 void Spell::EffectApplyAura(SpellEffectIndex effIdx)
 {
+    if (m_spellInfo->Id == 35002 && unitTarget && m_casterUnit && m_casterUnit->GetTypeId() == TYPEID_PLAYER
+        && ((Player*)m_casterUnit)->GetRace() == RACE_UNDEAD && ((Player*)m_casterUnit)->GetClass() == CLASS_HUNTER)
+        DrAddMark(unitTarget);
+
     if (!unitTarget || !m_spellAuraHolder)
         return;
 
@@ -3396,6 +3636,21 @@ void Spell::EffectTaunt(SpellEffectIndex effIdx)
 
 void Spell::EffectWeaponDmg(SpellEffectIndex effIdx)
 {
+
+    // 凋零射击：武器伤害 150%，按暗影结算
+    if (m_spellInfo->Id == 35001 && m_casterUnit)
+    {
+        uint32 wmin = m_casterUnit->GetWeaponDamageRange(RANGED_ATTACK, MINDAMAGE);
+        uint32 wmax = m_casterUnit->GetWeaponDamageRange(RANGED_ATTACK, MAXDAMAGE);
+        if (wmax < wmin) wmax = wmin;
+        m_damage += int32(float(urand(wmin, wmax)) * 1.1f);
+        if (m_casterUnit->GetTypeId() == TYPEID_PLAYER)
+        return;
+    }
+
+    // 凋零射击：命中后回复 10 点暗影能量
+    if (m_spellInfo->Id == 35001 && m_caster && m_caster->GetTypeId() == TYPEID_PLAYER)
+
     if (!m_casterUnit)
         return;
     if (!unitTarget)

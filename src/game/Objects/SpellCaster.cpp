@@ -1059,6 +1059,14 @@ void SpellCaster::SendHealSpellLog(Unit const* pTarget, uint32 spellId, uint32 a
 
 void SpellCaster::EnergizeBySpell(Unit* pTarget, uint32 spellId, uint32 amount, Powers powertype)
 {
+    // 黑暗游侠：拦截一切外部法力回复
+    if (powertype == POWER_MANA && amount > 0 && pTarget && pTarget->GetTypeId() == TYPEID_PLAYER)
+    {
+        Player* drTarget = (Player*)pTarget;
+        if (drTarget->IsDarkRanger() && (spellId < 35000 || spellId > 35099))
+            return;
+    }
+
     SendEnergizeSpellLog(pTarget, spellId, amount, powertype);
     // needs to be called after sending spell log
     pTarget->ModifyPower(powertype, amount);

@@ -1114,6 +1114,15 @@ static std::unordered_map<uint32, bool> s_growthChecked;
 
 void Player::Update(uint32 update_diff, uint32 p_time)
 {
+    // 黑暗游侠：暗影能量（法力上限 100，禁止自然回复）
+    if (IsDarkRanger())
+    {
+        if (GetMaxPower(POWER_MANA) != 100)
+            SetMaxPower(POWER_MANA, 100);
+        if (GetPower(POWER_MANA) > 100)
+            SetPower(POWER_MANA, 100);
+    }
+
     if (!IsInWorld())
         return;
 
@@ -1146,6 +1155,8 @@ void Player::Update(uint32 update_diff, uint32 p_time)
 			);
 			hasRecruit = (result3 != nullptr);
 		}
+
+		LoadExpansionUnlocks();
 
 		bool const belowMax = GetLevel() < 60;
 		m_growthFullBonus = belowMax && has60;
@@ -4213,6 +4224,32 @@ uint32 Player::GetTalentTreePoints(uint32 talentTabId) const
     return points;
 }
 
+void Player::LoadExpansionUnlocks()
+{
+    m_expansionUnlocks.clear();
+
+    if (!GetSession())
+        return;
+
+    std::unique_ptr<QueryResult> result(LoginDatabase.PQuery(
+        "SELECT unlock_id FROM account_unlocks WHERE UPPER(username) = UPPER('%s')",
+        GetSession()->GetUsername().c_str()));
+
+    if (result)
+    {
+        do
+        {
+            m_expansionUnlocks.insert(result->Fetch()[0].GetUInt32());
+        } while (result->NextRow());
+    }
+}
+
+bool Player::HasExpansionUnlock(uint32 unlockId) const
+{
+    // unlock id 1 = PACK_ALL (大礼包)，覆盖以后新增的全部内容
+    return m_expansionUnlocks.count(unlockId) != 0 || m_expansionUnlocks.count(1) != 0;
+}
+
 bool Player::HasHealerTalent() const
 {
     uint32 healTab = 0, secondTab = 0, thirdTab = 0;
@@ -4415,7 +4452,7 @@ TrainerSpellState Player::GetTrainerSpellState(TrainerSpell const* pTrainerSpell
         return TRAINER_SPELL_GRAY;
 
     // check race/class requirement
-    if (!IsSpellFitByClassAndRace(TriggerSpell->Id))
+    if (!IsSpellFitByClassAndRace(TriggerSpell->Id) && !IsDarkRanger())
         return TRAINER_SPELL_RED;
 
     // check level requirement
@@ -12767,6 +12804,16 @@ bool Player::CanSeeStartQuest(Quest const* pQuest) const
 
 bool Player::CanTakeQuest(Quest const* pQuest, bool msg, bool skipStatusCheck /*false*/) const
 {
+    if (pQuest && pQuest->GetQuestId() == 10002)
+    {
+        if (GetClass() == CLASS_HUNTER || !HasExpansionUnlock(2))
+        {
+            if (msg && GetSession())
+                GetSession()->SendNotification("\xE9\x9C\x80\xE8\xA6\x81\xE4\xBA\xA1\xE7\x81\xB5\xE7\xA7\x8D\xE6\x97\x8F\xE5\xB9\xB6\xE8\xA7\xA3\xE9\x94\x81\xE9\xBB\x91\xE6\x9A\x97\xE6\xB8\xB8\xE4\xBE\xA0\xE6\x8B\x93\xE5\xB1\x95\xE6\x89\x8D\xE8\x83\xBD\xE7\xBB\xA7\xE7\xBB\xAD\xE3\x80\x82");
+            return false;
+        }
+    }
+
     if (pQuest->GetMaxLevel() && pQuest->GetMaxLevel() < GetLevel())
         return false;
 
@@ -13311,6 +13358,92 @@ void Player::RemoveQuestAtSlot(uint32 slot)
 
 void Player::RewardQuest(Quest const* pQuest, uint32 reward, WorldObject* questEnder, bool announce)
 {
+    if (pQuest)
+    {
+        uint32 drQuest = pQuest->GetQuestId();
+        if (drQuest == 10001)
+        {
+            if (!HasExpansionUnlock(2) && GetSession())
+                GetSession()->SendNotification("\xE9\x9C\x80\xE8\xA6\x81\xE4\xBA\xA1\xE7\x81\xB5\xE7\xA7\x8D\xE6\x97\x8F\xE5\xB9\xB6\xE8\xA7\xA3\xE9\x94\x81\xE9\xBB\x91\xE6\x9A\x97\xE6\xB8\xB8\xE4\xBE\xA0\xE6\x8B\x93\xE5\xB1\x95\xE6\x89\x8D\xE8\x83\xBD\xE7\xBB\xA7\xE7\xBB\xAD\xE3\x80\x82");
+        }
+        else if (drQuest == 10002 && GetClass() != CLASS_HUNTER && HasExpansionUnlock(2))
+        {
+            ResetTalents(true);
+                        SetByteValue(UNIT_FIELD_BYTES_0, UNIT_BYTES_0_OFFSET_CLASS, CLASS_HUNTER);
+
+            uint32 drWeaponEntry[3] = {0, 0, 0};
+            uint32 drWeaponCount[3] = {0, 0, 0};
+            {
+                uint8 const drSlotsPre[3] = { EQUIPMENT_SLOT_MAINHAND, EQUIPMENT_SLOT_OFFHAND, EQUIPMENT_SLOT_RANGED };
+                for (int drI = 0; drI < 3; ++drI)
+                {
+                    if (Item* drItem = GetItemByPos(INVENTORY_SLOT_BAG_0, drSlotsPre[drI]))
+                    {
+                        drWeaponEntry[drI] = drItem->GetEntry();
+                        drWeaponCount[drI] = drItem->GetCount();
+                        DestroyItem(INVENTORY_SLOT_BAG_0, drSlotsPre[drI], true);
+                    }
+                }
+            }
+            ResetSpells();
+            RemoveSpell(2973, false, false);   // 猛禽一击
+            LearnSpell(6603, false);           // 攻击
+            LearnSpell(17737, false);          // 亡灵语
+            LearnSpell(668, false);            // 通用语
+            LearnSpell(669, false);            // 兽人语
+
+            if (!GetSkillValue(SKILL_BOWS)) SetSkill(SKILL_BOWS, 50, 50);
+            LearnSpell(264, false);   // 弓
+            if (!GetSkillValue(SKILL_DAGGERS)) SetSkill(SKILL_DAGGERS, 1, GetSkillMaxForLevel(), 1);
+            LearnSpell(1180, false);   // 匕首（转职直接赠送，不通过训练师）
+            LearnSpell(35006, false);   // 自动射击（黑暗游侠版，5-30码）
+            LearnSpell(35001, false);   // 凋零射击（测试赠送）
+            LearnSpell(35004, false);   // 黑暗之箭（测试赠送）
+            LearnSpell(35002, false);   // 女妖印记
+            RemoveSpell(75, false, false);   // 移除原版自动射击
+            if (!GetSkillValue(SKILL_DEFENSE)) SetSkill(SKILL_DEFENSE, 1, GetSkillMaxForLevel());
+            if (!GetSkillValue(SKILL_UNARMED)) SetSkill(SKILL_UNARMED, 1, GetSkillMaxForLevel());
+            if (!GetSkillValue(800)) SetSkill(800, 1, GetSkillMaxForLevel());   // 黑暗游侠技能线
+            if (!GetSkillValue(SKILL_LEATHER)) SetSkill(SKILL_LEATHER, 1, 1);
+            if (!GetSkillValue(SKILL_CLOTH)) SetSkill(SKILL_CLOTH, 1, 1);
+
+
+            {
+                // 1.5.1 客户端多附件显示异常：每封邮件只放 1 件物品
+
+                for (int drI = 0; drI < 3; ++drI)
+                {
+                    if (!drWeaponEntry[drI])
+                        continue;
+
+                    MailDraft weaponMail("\xE9\xBB\x91\xE6\x9A\x97\xE6\xB8\xB8\xE4\xBE\xA0", "\xE8\xAF\xB7\xE6\x94\xB6\xE5\xA5\xBD\xE4\xBD\xA0\xE7\x9A\x84\xE6\xAD\xA6\xE5\x99\xA8\xE3\x80\x82");
+                    if (Item* drCopy = Item::CreateItem(drWeaponEntry[drI], drWeaponCount[drI]))
+                    {
+                        drCopy->SaveToDB();
+                        weaponMail.AddItem(drCopy);
+                        weaponMail.SendMailTo(MailReceiver(this), MailSender(MAIL_NORMAL, uint32(0), MAIL_STATIONERY_GM), MAIL_CHECK_MASK_COPIED, 0, 2592000);
+                    }
+                }
+            }
+            LearnSpell(35000, false);   // 黑暗游侠专精
+            SaveToDB();
+            SetPower(POWER_MANA, 0);   // 暗影能量从 0 开始
+            CastSpell(this, 11009, true);
+            CastSpell(this, 14870, true);
+            SetPower(POWER_MANA, 0);
+            SetPower(POWER_MANA, 0);   // 最后再清一次
+            m_Events.AddLambdaEventAtOffset([this]
+            {
+                SetPower(POWER_MANA, 0);   // 下线前最后清零，防止旧职业回蓝机制补回
+                SaveToDB();
+                if (GetSession())
+                    GetSession()->KickPlayer();
+            }, 5000);
+            if (GetSession())
+                GetSession()->SendNotification("\xE8\xBD\xAC\xE8\x81\x8C\xE5\xAE\x8C\xE6\x88\x90\xEF\xBC\x8C\xE5\x8D\xB3\xE5\xB0\x86\xE8\xBF\x94\xE5\x9B\x9E\xE8\xA7\x92\xE8\x89\xB2\xE9\x80\x89\xE6\x8B\xA9\xE7\x95\x8C\xE9\x9D\xA2\xEF\xBC\x8C\xE8\xAF\xB7\xE9\x87\x8D\xE6\x96\xB0\xE8\xBF\x9B\xE5\x85\xA5\xE6\xB8\xB8\xE6\x88\x8F\xE3\x80\x82");
+        }
+    }
+
     uint32 questId = pQuest->GetQuestId();
 
 	// 可乐券兑换任务：扣除 10 张可乐券
@@ -13515,7 +13648,7 @@ void Player::RewardQuest(Quest const* pQuest, uint32 reward, WorldObject* questE
 		AddItem(1840, 1);
 
 		// 赠送箭袋和箭矢
-		AddItem(2101, 1);
+		AddItem(11362, 1);
 		AddItem(2512, 200);
 
 		// 麦芽酒 + 保存 + 延迟踢
@@ -17177,7 +17310,7 @@ void Player::_SaveSkills()
         {
             case SKILL_NEW:
             {
-                SqlStatement stmt = CharacterDatabase.CreateStatement(insSkills, "INSERT INTO `character_skills` (`guid`, `skill`, `value`, `max`) VALUES (?, ?, ?, ?)");
+                SqlStatement stmt = CharacterDatabase.CreateStatement(insSkills, "REPLACE INTO `character_skills` (`guid`, `skill`, `value`, `max`) VALUES (?, ?, ?, ?)");
                 stmt.PExecute(GetGUIDLow(), itr->first, value, max);
             }
             break;
@@ -19432,6 +19565,10 @@ void Player::SendInitialPacketsBeforeAddToMap()
 	// 黑暗游侠转职后清除醉酒效果
 	if (GetRace() == RACE_UNDEAD && GetClass() == CLASS_HUNTER)
 		SetDrunkValue(0);
+	if (GetRace() == RACE_UNDEAD && GetClass() == CLASS_HUNTER)
+		RemoveSpell(2973, false, false);
+	if (IsDarkRanger())
+		RemoveSpell(75, false, false);   // 移除原版自动射击
     GetSession()->SendTutorialsData();
 
     SendInitialSpells();
@@ -20879,9 +21016,15 @@ void Player::_LoadSkills(std::unique_ptr<QueryResult> result)
             SkillRaceClassInfoEntry const* rcEntry = GetSkillRaceClassInfo(skill, GetRace(), GetClass());
 			if (!rcEntry)
 			{
-				// 亡灵猎人特殊放行（黑暗游侠转职）
+				// 亡灵猎人特殊放行（黑暗游侠转职）：没有 race/class 条目也要保留技能
 				if (GetRace() == RACE_UNDEAD && GetClass() == CLASS_HUNTER)
+				{
+					if (value == 0) value = 1;
+					if (skill == 800 && max < 50) max = GetSkillMaxForLevel();
+					if (max == 0) max = GetSkillMaxForLevel();
+					SetSkill(skill, value, max);
 					continue;
+				}
 
 				sLog.Out(LOG_BASIC, LOG_LVL_ERROR, "Character %u has forbidden skill %u for his race/class combination", GetGUIDLow(), skill);
 				continue;
@@ -22492,7 +22635,7 @@ void Player::AddCooldown(SpellEntry const* spellEntry, ItemPrototype const* item
         auto& cdData = cdDataItr->second;
         if (!cdData->IsPermanent() && (!cdData->IsSpellCDExpired(sWorld.GetCurrentClockTime()) || !cdData->IsCatCDExpired(sWorld.GetCurrentClockTime())))
         {
-            sLog.Out(LOG_BASIC, LOG_LVL_ERROR, "Player::AddCooldown> Spell(%u) try to add and already existing cooldown?", spellEntry->Id);
+            sLog.Out(LOG_BASIC, LOG_LVL_DEBUG, "Player::AddCooldown> Spell(%u) cooldown already active, skipped.", spellEntry->Id);
             return;
         }
         wasPermanent = cdData->IsPermanent();

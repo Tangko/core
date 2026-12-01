@@ -20,6 +20,7 @@
  */
 
 #include "Creature.h"
+#include "DarkRangerSkeleton.h"
 #include "Database/DatabaseEnv.h"
 #include "WorldPacket.h"
 #include "World.h"
@@ -793,6 +794,13 @@ uint32 Creature::ChooseDisplayId(CreatureInfo const* cinfo, CreatureData const* 
 
 void Creature::Update(uint32 update_diff, uint32 diff)
 {
+    if (GetEntry() == 20001 && DrSkeletonShouldDespawn(GetObjectGuid()))
+    {
+        DrSkeletonRemove(GetObjectGuid());
+        ForcedDespawn();
+        return;
+    }
+
     update_diff *= sWorld.GetTimeRate();
     diff *= sWorld.GetTimeRate();
 

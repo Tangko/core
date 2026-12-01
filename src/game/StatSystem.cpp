@@ -84,7 +84,7 @@ void Player::UpdateSpellDamageAndHealingBonus()
     // Get healing bonus for all schools
     // Get damage bonus for all schools
     for (int i = SPELL_SCHOOL_HOLY; i < MAX_SPELL_SCHOOL; ++i)
-        SetStatInt32Value(PLAYER_FIELD_MOD_DAMAGE_DONE_POS + i, SpellBaseDamageBonusDone(GetSchoolMask(i)));
+        SetStatInt32Value(PLAYER_FIELD_MOD_DAMAGE_DONE_POS + i, SpellBaseDamageBonusDone(GetSchoolMask(i)) + (IsDarkRanger() ? int32(GetStat(STAT_INTELLECT) / 5) : 0));
 }
 
 bool Player::UpdateAllStats()
@@ -641,6 +641,10 @@ void Player::UpdateDodgePercentage()
 
 void Player::UpdateManaRegen()
 {
+    // 黑暗游侠：无自然法力回复
+    if (HasAura(35000))
+        return;
+
     // Mana regen from spirit
     float power_regen = GetRegenMPPerSpirit();
 

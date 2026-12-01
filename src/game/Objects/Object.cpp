@@ -3757,6 +3757,14 @@ bool WorldObject::IsValidAttackTarget(Unit const* target, bool checkAlive) const
         return false;
 
     Unit const* pThisUnit = ToUnit();
+    // 玩家召唤物可强制攻击中立生物
+    if (pThisUnit && pThisUnit->IsCreature())
+    {
+        Creature const* pSummon = (Creature const*)pThisUnit;
+        if (pSummon->GetEntry() == 20001 && pSummon->GetCharmerOrOwnerPlayerOrPlayerItself()
+            && target->IsCreature() && !target->HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_PLAYER_CONTROLLED))
+            return true;
+    }
 
     // CvC case - can attack each other only when one of them is hostile
     if ((!pThisUnit || !pThisUnit->HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_PLAYER_CONTROLLED)) && !target->HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_PLAYER_CONTROLLED))

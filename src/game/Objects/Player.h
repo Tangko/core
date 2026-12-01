@@ -22,6 +22,7 @@
 #ifndef _PLAYER_H
 #define _PLAYER_H
 
+#include <set>
 #include "Common.h"
 #include "Unit.h"
 #include "Database/DatabaseEnv.h"
@@ -1425,6 +1426,10 @@ class Player final: public Unit
         uint32 GetTalentTreePoints(uint32 talentTabId) const;
         bool HasHealerTalent() const;
         bool HasGrowthFullBonus() const { return m_growthFullBonus; }
+    bool IsDarkRanger() const { return GetRace() == RACE_UNDEAD && GetClass() == CLASS_HUNTER; }   // 黑暗游侠：亡灵猎人
+        void LoadExpansionUnlocks();
+        bool HasExpansionUnlock(uint32 unlockId) const;
+        uint32 GetExpansionUnlockCount() const { return uint32(m_expansionUnlocks.size()); }
 
         /*********************************************************/
         /***                    STAT SYSTEM                    ***/
@@ -1582,6 +1587,7 @@ class Player final: public Unit
         void UpdateSkillsToMaxSkillsForLevel();             // for .levelup
 
         bool m_growthFullBonus = false;   // 小号成长：账号内有 60 级角色
+        std::set<uint32> m_expansionUnlocks;   // 账号已解锁的拓展内容（1 = 大礼包，覆盖全部）
 
         /*********************************************************/
         /***                  LOCATION SYSTEM                  ***/

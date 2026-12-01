@@ -39,6 +39,7 @@ set (SCRIPTS_SRCS
     custom/custom.cpp
     custom/custom_creatures.cpp
   custom/custom_gold_time.cpp
+  custom/custom_dark_ranger.cpp
     eastern_kingdoms/alterac_mountains/alterac_mountains.cpp
     eastern_kingdoms/arathi_highlands/arathi_highlands.cpp
     eastern_kingdoms/blasted_lands/blasted_lands.cpp
