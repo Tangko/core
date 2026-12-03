@@ -1,4 +1,5 @@
 #include "scriptPCH.h"
+#include "../custom_locale.h"
 #include "Chat.h"
 #include <unordered_map>
 
@@ -89,7 +90,7 @@ struct HunterDruidScript : SpellScript
 		{
 			if (m == mapId)
 			{
-				ChatHandler(player->GetSession()).SendSysMessage("\xE6\x9C\xAC\xE5\x9C\xB0\xE5\x9B\xBE\xE7\xA6\x81\xE6\xAD\xA2\xE4\xBD\xBF\xE7\x94\xA8");
+				ChatHandler(player->GetSession()).SendSysMessage(LocText(player, "\xE6\x9C\xAC\xE5\x9C\xB0\xE5\x9B\xBE\xE7\xA6\x81\xE6\xAD\xA2\xE4\xBD\xBF\xE7\x94\xA8", "Cannot be used on this map"));
 				return SPELL_FAILED_NOT_HERE;
 			}
 		}

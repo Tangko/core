@@ -263,6 +263,8 @@ void WorldSession::SendTrainerList(ObjectGuid guid)
     data << strTitle;
 
     data.put<uint32>(count_pos, count);
+
+
     SendPacket(&data);
 }
 

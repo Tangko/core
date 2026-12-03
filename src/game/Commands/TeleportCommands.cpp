@@ -1366,6 +1366,13 @@ bool ChatHandler::HandleGocorpseCommand(char* args)
     return HandleGoHelper(m_session->GetPlayer(), corpse->GetMapId(), x, y, &z, nullptr);
 }
 
+// Client-language switch for the rally command replies.
+static char const* LocCanZhan(Player* player, char const* zh, char const* en)
+{
+	return (player && player->GetSession() &&
+		player->GetSession()->GetSessionDbLocaleIndex() == DB_LOCALE_zhCN) ? zh : en;
+}
+
 bool ChatHandler::HandleCanZhanCommand(char* /*args*/)
 {
 	Player* player = m_session->GetPlayer();
@@ -1379,12 +1386,12 @@ bool ChatHandler::HandleCanZhanCommand(char* /*args*/)
 	ArrowRecord& rec = g_arrowRecords[team];
 	if (!rec.active || time(nullptr) >= rec.expireTime)
 	{
-		SendSysMessage("\xE6\x97\xA0\xE6\xB3\x95\xE5\x93\x8D\xE5\xBA\x94\xE5\x8F\xB7\xE5\x8F\xAC");
+		SendSysMessage(LocCanZhan(player, "\xE6\x97\xA0\xE6\xB3\x95\xE5\x93\x8D\xE5\xBA\x94\xE5\x8F\xB7\xE5\x8F\xAC", "No active rally to answer."));
 		rec.active = false;
 		return true;
 	}
 
 	player->TeleportTo(rec.mapId, rec.x, rec.y, rec.z, rec.o);
-	SendSysMessage("\xE5\xB7\xB2\xE5\x93\x8D\xE5\xBA\x94\xE5\x8F\xB7\xE5\x8F\xAC");
+	SendSysMessage(LocCanZhan(player, "\xE5\xB7\xB2\xE5\x93\x8D\xE5\xBA\x94\xE5\x8F\xB7\xE5\x8F\xAC", "You have answered the call."));
 	return true;
 }

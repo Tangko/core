@@ -1198,6 +1198,11 @@ MovementAnticheat* WorldSession::GetCheatData()
 
 void WorldSession::ProcessAnticheatAction(char const* detector, char const* reason, uint32 cheatAction, uint32 banSeconds)
 {
+    // Never persist a character that is being punished for cheating: the cheated
+    // position/state is rolled back to its last legitimate save.
+    if (_player && (cheatAction & (CHEAT_ACTION_KICK | CHEAT_ACTION_BAN_ACCOUNT | CHEAT_ACTION_BAN_IP_ACCOUNT)))
+        _player->SetSavingDisabled(true);
+
     char const* action = "";
     if (cheatAction & CHEAT_ACTION_MUTE_PUB_CHANS)
     {

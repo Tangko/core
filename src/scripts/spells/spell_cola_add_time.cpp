@@ -26,7 +26,7 @@ struct ColaAddTimeScript : SpellScript
 
 		uint32 accountId = player->GetSession()->GetAccountId();
 		LoginDatabase.PExecute(
-			"UPDATE account SET playtime_remaining = playtime_remaining + 100 WHERE id = %u",
+			"UPDATE account SET cola_tickets = cola_tickets + 1 WHERE id = %u",
 			accountId
 		);
 

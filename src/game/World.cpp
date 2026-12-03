@@ -1999,32 +1999,6 @@ void World::Update(uint32 diff)
     // Update the game time and check for shutdown time
     _UpdateGameTime();
 
-    // Gold time price decay: run immediately on startup and then every 5 minutes.
-    // The UPDATE itself allows at most one drop per 12h window (last_price_change_time),
-    // so running it often is safe and survives server restarts.
-    {
-        static uint32 goldTimeDecayTimer = 60000;    // first check ~1 min after startup (DB ready), then every 5 min
-        goldTimeDecayTimer += diff;
-        if (goldTimeDecayTimer >= 300000)
-        {
-            goldTimeDecayTimer = 0;
-
-            // Write the log row first (pre-update price), then apply the decay.
-            LoginDatabase.Execute(
-                "INSERT INTO gold_time_log (account_id, player_name, change_type, price_before, price_after, change_value) "
-                "SELECT NULL, NULL, 'TIME', current_price, current_price - 1, -1 FROM gold_time_price "
-                "WHERE id = 1 AND last_purchase_time < UNIX_TIMESTAMP() - 43200 "
-                "AND last_price_change_time < UNIX_TIMESTAMP() - 43200 AND current_price > 400");
-
-            LoginDatabase.Execute(
-                "UPDATE gold_time_price SET current_price = GREATEST(current_price - 1, 400), "
-                "last_price_change_time = UNIX_TIMESTAMP() "
-                "WHERE last_purchase_time < UNIX_TIMESTAMP() - 43200 "
-                "AND last_price_change_time < UNIX_TIMESTAMP() - 43200 "
-                "AND current_price > 400");
-
-        }
-    }
 
 	// ========== Expansion shop item orders: mail delivery every 10 seconds ==========
 	static uint32 expansionOrderTimer = 0;
@@ -2158,30 +2132,6 @@ void World::Update(uint32 diff)
 		}
 	}
 	// ========== 招募奖励邮件发送结�?==========
-
-	// 定时踢出时间用尽的玩家（�?0秒检查一次）
-	static uint32 timeCheckTimer = 0;
-	timeCheckTimer += diff;
-	if (timeCheckTimer >= 60000) {
-		timeCheckTimer = 0;
-		//sLog.Out(LOG_BASIC, LOG_LVL_BASIC, "[PlayTime] Checking expired accounts...");
-		std::unique_ptr<QueryResult> result = LoginDatabase.PQuery(
-			"SELECT id, username FROM account WHERE online = 1 AND playtime_remaining <= 0");
-		if (result) {
-			do {
-				Field* fields = result->Fetch();
-				uint32 accId = fields[0].GetUInt32();
-				SessionMap const& sessions = sWorld.GetAllSessions();
-				for (auto& pair : sessions) {
-					if (pair.second->GetAccountId() == accId) {
-						sLog.Out(LOG_BASIC, LOG_LVL_BASIC, "[PlayTime] Kicking account %u", accId);
-						pair.second->KickPlayer();
-						break;
-					}
-				}
-			} while (result->NextRow());
-		}
-	}
 
     // <ul><li> Handle auctions when the timer has passed
     if (m_timers[WUPDATE_AUCTIONS].Passed())
