@@ -487,6 +487,7 @@ void World::LoadConfigSettings(bool reload)
     // Read the player limit and the Message of the day from the config file
     SetPlayerLimit(sConfig.GetIntDefault("PlayerLimit", DEFAULT_PLAYER_LIMIT), true);
     SetMotd(sConfig.GetStringDefault("Motd", "Welcome to the Massive Network Game Object Server.") + std::string("\n") + std::string(GetPatchName()) + std::string("\xE5\xB7\xB2\xE4\xB8\x8A\xE7\xBA\xBF\xEF\xBC\x81"));
+    m_motdEn = sConfig.GetStringDefault("MotdEn", "Welcome to World of Warcraft!") + std::string("\n") + std::string(GetPatchNameEn()) + std::string(" is now live!");
 
     // Read all rates from the config file
     setConfigPos(CONFIG_FLOAT_RATE_HEALTH,               "Rate.Health", 1.0f);
@@ -1271,6 +1272,36 @@ void CharactersDatabaseWorkerThread()
     CharacterDatabase.ThreadEnd();
 }
 
+char const* World::GetPatchNameEn() const
+{
+    switch(GetWowPatch())
+    {
+    case 0:
+        return "Patch 1.2: Mysteries of Maraudon";
+    case 1:
+        return "Patch 1.3: Ruins of the Dire Maul";
+    case 2:
+        return "Patch 1.4: The Call of War";
+    case 3:
+        return "Patch 1.5: Battlegrounds";
+    case 4:
+        return "Patch 1.6: Assault on Blackwing Lair";
+    case 5:
+        return "Patch 1.7: Rise of the Blood God";
+    case 6:
+        return "Patch 1.8: The Dragons of Nightmare";
+    case 7:
+        return "Patch 1.9: The Gates of Ahn'Qiraj";
+    case 8:
+        return "Patch 1.10: Storms of Azeroth";
+    case 9:
+        return "Patch 1.11: Shadow of the Necropolis";
+    case 10:
+        return "Patch 1.12: Drums of War";
+    }
+
+    return "";
+}
 char const* World::GetPatchName() const
 {
     switch(GetWowPatch())

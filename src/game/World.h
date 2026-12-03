@@ -708,10 +708,12 @@ class World
         void SetMotd(std::string const& motd) { m_motd = motd; }
         // Get the current Message of the Day
         char const* GetMotd() const { return m_motd.c_str(); }
+    char const* GetMotdEn() const { return m_motdEn.c_str(); }
 
         // Get current server's WoW Patch
         uint8 GetWowPatch() const { return m_wowPatch; }
         char const* GetPatchName() const;
+    char const* GetPatchNameEn() const;
 
         LocaleConstant GetDefaultDbcLocale() const { return m_defaultDbcLocale; }
 
@@ -952,6 +954,7 @@ class World
         void DetectDBCLang();
         bool m_allowMovement;
         std::string m_motd;
+    std::string m_motdEn;
         std::string m_dataPath;
         std::string m_honorPath;
         std::string m_wardenModuleDirectory;

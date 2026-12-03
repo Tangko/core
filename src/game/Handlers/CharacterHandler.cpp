@@ -543,7 +543,7 @@ void WorldSession::HandlePlayerLogin(LoginQueryHolder *holder)
     // Send MOTD (1.12.1 not have SMSG_MOTD, so do it in another way)
     {
         uint32 linecount = 0;
-        std::string str_motd = sWorld.GetMotd();
+        std::string str_motd = (GetSessionDbLocaleIndex() == DB_LOCALE_zhCN) ? sWorld.GetMotd() : sWorld.GetMotdEn();
         std::string::size_type pos, nextpos;
         std::string motd;
 
