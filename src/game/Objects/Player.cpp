@@ -1251,8 +1251,8 @@ void Player::Update(uint32 update_diff, uint32 p_time)
             time_t timeInn = now - GetTimeInnEnter();
             if (timeInn >= 10)
             {
-                SetRestBonus(GetRestBonus() + ComputeRest(timeInn));
-                UpdateInnerTime(now);
+                SetRestBonus(GetRestBonus() + ComputeRest(timeInn, false, true));
+                UpdateInnTime(now);
             }
         }
     }
@@ -2573,11 +2573,8 @@ bool Player::CanInteractWithNPC(Creature const* pCreature, uint32 npcFlagMask) c
         return false;
 
     // not unfriendly
-    if (FactionTemplateEntry const* factionTemplate = sObjectMgr.GetFactionTemplateEntry(pCreature->GetFactionTemplateId()))
-        if (factionTemplate->faction)
-            if (FactionEntry const* faction = sObjectMgr.GetFactionEntry(factionTemplate->faction))
-                if (faction->reputationListID >= 0 && GetReputationMgr().GetRank(faction) <= REP_UNFRIENDLY)
-                    return false;
+    if (pCreature->GetReactionTo(this) <= REP_UNFRIENDLY)
+        return false;
 
     // not too far
     if (!pCreature->IsWithinDistInMap(this, INTERACTION_DISTANCE))
@@ -3050,7 +3047,7 @@ uint32 Player::GetWhoListPartyStatus() const
 }
 #endif
 
-void Player::SendLogXPGain(uint32 givenXP, Unit const* victim, uint32 restXP) const
+void Player::SendLogXPGain(uint32 givenXP, Unit const* victim, int32 restXP) const
 {
     auto packet = std::make_unique<WorldPackets::Misc::LogXpGain>();
     packet->victimGuid = victim ? victim->GetObjectGuid() : ObjectGuid();
@@ -3099,7 +3096,7 @@ void Player::GiveXP(uint32 xp, Unit const* victim)
         return;
 
     // XP resting bonus for kill
-    uint32 restedBonusXP = victim ? GetXPRestBonus(xp) : 0;
+    int32 restedBonusXP = victim ? GetXPRestBonus(xp) : 0;
 
     SendLogXPGain(xp, victim, restedBonusXP);
 
@@ -3599,12 +3596,10 @@ bool Player::AddSpell(uint32 spellId, bool active, bool learning, bool dependent
     bool cannotSupercede = false;
 
     // fixes Nature's Grasp displaying as not learned on talent interface after learning next rank
-#if SUPPORTED_CLIENT_BUILD <= CLIENT_BUILD_1_7_1
     if (uint32 firstRank = sSpellMgr.GetFirstSpellInChain(spellId))
         if (uint32 nextRank = sSpellMgr.GetSpellBookSuccessorSpellId(firstRank))
             if (GetTalentSpellPos(firstRank) && !GetTalentSpellPos(nextRank))
                 cannotSupercede = true;
-#endif
 
     PlayerSpellMap::iterator itr = m_spells.find(spellId);
     if (itr != m_spells.end())
@@ -5070,6 +5065,7 @@ void Player::DurabilityPointsLoss(Item* item, int32 points)
             _ApplyItemMods(item, item->GetSlot(), false);
 
         item->SetUInt32Value(ITEM_FIELD_DURABILITY, pNewDurability);
+        item->ApplyModFlag(ITEM_FIELD_FLAGS, ITEM_DYNFLAG_BROKEN, item->IsBroken());
 
         // modify item stats _after_ restore durability to pass _ApplyItemMods internal check
         if (pNewDurability > 0 && pOldDurability == 0 && item->IsEquipped())
@@ -5156,6 +5152,7 @@ uint32 Player::DurabilityRepair(uint16 pos, bool cost, float discountMod)
     }
 
     pItem->SetUInt32Value(ITEM_FIELD_DURABILITY, maxDurability);
+    pItem->ApplyModFlag(ITEM_FIELD_FLAGS, ITEM_DYNFLAG_BROKEN, pItem->IsBroken());
     pItem->SetState(ITEM_CHANGED, this);
 
     // reapply mods for totally broken and repaired item if equipped
@@ -5969,6 +5966,12 @@ void Player::UpdateSpellTrainedSkills(uint32 spellId, bool apply)
     {
         if (apply)
         {
+            if (!sSkillLineStore.LookupEntry(skillLearnInfo->skill))
+                return;
+
+            if (!GetSkillRaceClassInfo(skillLearnInfo->skill, GetRace(), GetClass()))
+                return;
+
             uint16 value = std::max(skillLearnInfo->value, GetSkillValuePure(skillLearnInfo->skill));
             uint16 max = std::max((!skillLearnInfo->maxvalue ? GetSkillMaxForLevel() : skillLearnInfo->maxvalue), GetSkillMaxPure(skillLearnInfo->skill));
             SetSkill(skillLearnInfo->skill, value, max, skillLearnInfo->step);
@@ -6773,7 +6776,7 @@ void Player::UpdateArea(uint32 newArea)
 
     // FFA_PVP flags are area and not zone id dependent
     // so apply them accordingly
-    if (areaEntry && (areaEntry->Flags & AREA_FLAG_ARENA))
+    if (areaEntry && (areaEntry->Flags & AREA_FLAG_FFA_PVP))
     {
         if (!IsGameMaster())
             SetFFAPvP(true);
@@ -6821,10 +6824,10 @@ void Player::UpdateZone(uint32 newZone, uint32 newArea)
     switch (zoneEntry->Team)
     {
         case AREATEAM_ALLY:
-            pvpInfo.inPvPEnforcedArea = GetTeam() != ALLIANCE && (sWorld.IsPvPRealm() || zoneEntry->Flags & AREA_FLAG_CAPITAL);
+            pvpInfo.inPvPEnforcedArea = GetTeam() != ALLIANCE && (sWorld.IsPvPRealm() || zoneEntry->Flags & AREA_FLAG_LINKED_CHAT);
             break;
         case AREATEAM_HORDE:
-            pvpInfo.inPvPEnforcedArea = GetTeam() != HORDE && (sWorld.IsPvPRealm() || zoneEntry->Flags & AREA_FLAG_CAPITAL);
+            pvpInfo.inPvPEnforcedArea = GetTeam() != HORDE && (sWorld.IsPvPRealm() || zoneEntry->Flags & AREA_FLAG_LINKED_CHAT);
             break;
         case AREATEAM_NONE:
             // overwrite for battlegrounds, maybe batter some zone flags but current known not 100% fit to this
@@ -6842,7 +6845,7 @@ void Player::UpdateZone(uint32 newZone, uint32 newArea)
     if (sWorld.IsFFAPvPRealm())
         SetFFAPvP(IsPvP() && !IsGameMaster() && !HasFlag(PLAYER_FLAGS, PLAYER_FLAGS_RESTING));
 
-    if ((zoneEntry->Flags & AREA_FLAG_CAPITAL) && !pvpInfo.inPvPEnforcedArea) // in capital city
+    if ((zoneEntry->Flags & AREA_FLAG_LINKED_CHAT) && !pvpInfo.inPvPEnforcedArea) // in capital city
         SetRestType(REST_TYPE_IN_CITY);
     else if (HasFlag(PLAYER_FLAGS, PLAYER_FLAGS_RESTING) && GetRestType() != REST_TYPE_IN_TAVERN)
         // resting and not in tavern (leave city then); tavern leave handled in CheckAreaExploreAndOutdoor
@@ -7519,6 +7522,9 @@ void Player::CastItemCombatSpell(Unit* Target, WeaponAttackType attType)
             uint32 procSpellId = pEnchant->spellid[s];
 
             if (pEnchant->type[s] != ITEM_ENCHANTMENT_TYPE_COMBAT_SPELL)
+                continue;
+
+            if ((pEnchant->flags & ENCHANTMENT_MAINHAND_ONLY) && attType != BASE_ATTACK)
                 continue;
 
             SpellEntry const* spellInfo = sSpellMgr.GetSpellEntry(procSpellId);
@@ -8420,37 +8426,60 @@ void Player::SendInitWorldStates(uint32 zoneid) const
     GetSession()->SendPacket(std::move(packet));
 }
 
-uint32 Player::GetXPRestBonus(uint32 xp)
+int32 Player::GetXPRestBonus(uint32 xp)
 {
-    uint32 rested_bonus = (uint32)GetRestBonus();           // xp for each rested bonus
+    if (ExhaustionEntry const* pExhaustionEntry = sExhaustionStore.LookupEntry(GetRestState()))
+    {
+        float const factor = pExhaustionEntry->factor;
 
-    if (rested_bonus > xp)                                  // max rested_bonus == xp or (r+x) = 200% xp
-        rested_bonus = xp;
+        if (factor > 1.0f)
+        {
+            uint32 const restedBonus = std::min(
+                static_cast<uint32>(xp * (factor - 1.0f)),
+                static_cast<uint32>(GetRestBonus())
+            );
 
-    SetRestBonus(GetRestBonus() - rested_bonus);
+            SetRestBonus(GetRestBonus() - restedBonus);
 
-    sLog.Out(LOG_BASIC, LOG_LVL_DETAIL, "Player gain %u xp (+ %u Rested Bonus). Rested points=%f", xp + rested_bonus, rested_bonus, GetRestBonus());
-    return rested_bonus;
+            sLog.Out(LOG_BASIC, LOG_LVL_DETAIL,
+                "Player gain %u xp (+ %u Rested Bonus). Rested points=%f",
+                xp + restedBonus, restedBonus, GetRestBonus());
+
+            return restedBonus;
+        }
+
+        if (factor < 1.0f)
+            return -static_cast<int32>(xp * (1.0f - factor));
+    }
+
+    return 0;
 }
 
-float Player::ComputeRest(time_t timePassed, bool offline /*= false*/, bool inRestPlace /*= false*/)
+float Player::ComputeRest(time_t timePassed, bool offline, bool inRestPlace)
 {
-    // Every 8h in resting zone we gain a bubble
-    // A bubble is 5% of the total xp so there is 20 bubbles
-    // So we gain (total XP/20 every 8h) (8h = 288800 sec)
-    // (TotalXP/20)/28800; simplified to (TotalXP/576000) per second
-    // Client automatically double the value sent so we have to divide it by 2
-    // So final formula (TotalXP/1152000)
-    float bonus = timePassed * (GetUInt32Value(PLAYER_NEXT_LEVEL_XP) / 1152000.0f); // Get the gained rest xp for given second
-    if (!offline)
-        bonus *= sWorld.getConfig(CONFIG_FLOAT_RATE_REST_INGAME);                   // Apply the custom setting
-    else
+    // Every 8 hours in resting zone we gain a bubble
+    // A bubble is 5% of the total XP, so there are 20 bubbles
+    // The client shows the rest pool times the factor of the rested row, so we divide by it
+    // Final formula: TotalXP / (20 * hours * 3600 * factor)
+
+    float bonus = 0.0f;
+    ExhaustionEntry const* pExhaustionEntry = sExhaustionStore.LookupEntry(REST_STATE_RESTED);
+    if (pExhaustionEntry)
     {
-        if (inRestPlace)
-            bonus *= sWorld.getConfig(CONFIG_FLOAT_RATE_REST_OFFLINE_IN_TAVERN_OR_CITY);
+        if (pExhaustionEntry->innHours > 0.0f && pExhaustionEntry->factor > 0.0f)
+            bonus = timePassed * (GetUInt32Value(PLAYER_NEXT_LEVEL_XP) / (20.0f * pExhaustionEntry->innHours * float(HOUR) * pExhaustionEntry->factor));
+
+        if (!offline)
+            bonus *= sWorld.getConfig(CONFIG_FLOAT_RATE_REST_INGAME);
         else
-            bonus *= sWorld.getConfig(CONFIG_FLOAT_RATE_REST_OFFLINE_IN_WILDERNESS) / 4.0f; // bonus is reduced by 4 when not in rest place
+        {
+            if (inRestPlace)
+                bonus *= sWorld.getConfig(CONFIG_FLOAT_RATE_REST_OFFLINE_IN_TAVERN_OR_CITY);
+            else
+                bonus *= sWorld.getConfig(CONFIG_FLOAT_RATE_REST_OFFLINE_IN_WILDERNESS) / 4.0f;
+        }
     }
+
     return bonus;
 }
 
@@ -17797,7 +17826,7 @@ void Player::PetSpellInitialize()
     packet->petGuid = pet->GetObjectGuid();
     packet->reactState = charmInfo->GetReactState();
     packet->commandState = charmInfo->GetCommandState();
-    packet->enabledFlags = pet->IsEnabled() ? 0x0 : 0x8;
+    packet->enabledFlags = charmInfo->IsEnabled() ? 0x0 : 0x8;
     charmInfo->BuildActionBar(packet->actionButtons);
     if (pet->IsPermanentPetFor(this))
     {
@@ -17967,7 +17996,8 @@ Creature* Player::SummonPossessedMinion(uint32 creatureId, uint32 spellId, float
     pCreature->SetWalk(IsWalking(), true);                                    // sync the walking state with the summoner
     SetCharmGuid(pCreature->GetObjectGuid());                                 // save guid of charmed creature
     pCreature->SetWorldMask(GetWorldMask());
-    pCreature->Summon(TEMPSUMMON_TIMED_DEATH_AND_DEAD_DESPAWN, duration);     // add to map
+    TempSummonType despawnType = pCreature->GetInvincibilityHpThreshold() ? TEMPSUMMON_TIMED_COMBAT_OR_DEAD_DESPAWN : TEMPSUMMON_TIMED_DEATH_AND_DEAD_DESPAWN;
+    pCreature->Summon(despawnType, duration);                                 // add to map
     IncrementSummonCounter();
     UnsummonPetTemporaryIfAny();
     GetCamera().SetView(pCreature); // modify camera view to the creature view
@@ -18205,29 +18235,34 @@ void Player::RemovePetitionsAndSigns(ObjectGuid guid, uint32 exceptPetitionId)
     CharacterDatabase.CommitTransaction();
 
     sGuildMgr.DeletePetitionSignaturesByPlayer(guid, exceptPetitionId);
+    sGuildMgr.DeletePetitionByOwner(guid, exceptPetitionId);
 }
 
-void Player::SetRestBonus(float rest_bonus_new)
+void Player::SetRestBonus(float restBonusNew)
 {
-    // Prevent resting on max level
-    if (GetLevel() >= sWorld.getConfig(CONFIG_UINT32_MAX_PLAYER_LEVEL))
-        rest_bonus_new = 0;
+    // Commented out because in vanilla sniffs players have rested XP at 60!
+    //if (GetLevel() >= sWorld.getConfig(CONFIG_UINT32_MAX_PLAYER_LEVEL))
+    //    restBonusNew = 0;
 
-    if (rest_bonus_new < 0)
-        rest_bonus_new = 0;
+    if (restBonusNew < 0)
+        restBonusNew = 0;
 
-    float rest_bonus_max = (float)GetUInt32Value(PLAYER_NEXT_LEVEL_XP) * 1.5f / 2.0f;
+    // The client shows the rest pool times the factor of the rested row, at most 1.5 levels/
+    float restBonusMax = 0.0f;
+    if (ExhaustionEntry const* pExhaustionEntry = sExhaustionStore.LookupEntry(REST_STATE_RESTED))
+        if (pExhaustionEntry->factor > 0.0f)
+            restBonusMax = (float)GetUInt32Value(PLAYER_NEXT_LEVEL_XP) * 1.5f / pExhaustionEntry->factor;
 
-    if (rest_bonus_new > rest_bonus_max)
-        m_restBonus = rest_bonus_max;
+    if (restBonusNew > restBonusMax)
+        m_restBonus = restBonusMax;
     else
-        m_restBonus = rest_bonus_new;
+        m_restBonus = restBonusNew;
 
     // update data for client
     if (m_restBonus > 10)
-        SetByteValue(PLAYER_BYTES_2, PLAYER_BYTES_2_OFFSET_REST_STATE, REST_STATE_RESTED);
+        SetRestState(REST_STATE_RESTED);
     else if (m_restBonus <= 1)
-        SetByteValue(PLAYER_BYTES_2, PLAYER_BYTES_2_OFFSET_REST_STATE, REST_STATE_NORMAL);
+        SetRestState(REST_STATE_NORMAL);
 
     // RestTickUpdate
     SetUInt32Value(PLAYER_REST_STATE_EXPERIENCE, uint32(m_restBonus));
@@ -18613,8 +18648,10 @@ UnitMountResult Player::Mount(uint32 mount, uint32 spellId)
                 sWorld.getConfig(CONFIG_BOOL_PET_UNSUMMON_AT_MOUNT))
                 UnsummonPetTemporaryIfAny();
             else
-                pet->SetEnabled(false);
+                pet->GetCharmInfo()->SetEnabled(false);
         }
+        else if (Unit* charm = GetCharm())
+            charm->GetCharmInfo()->SetEnabled(false);
     }
 
     /*
@@ -18648,7 +18685,9 @@ UnitDismountResult Player::Unmount(bool from_aura)
     // this prevents adding a pet to a not created map which would otherwise cause a crash
     // (it could probably happen when logging in after a previous crash)
     if (Pet* pet = GetPet())
-        pet->SetEnabled(true);
+        pet->GetCharmInfo()->SetEnabled(true);
+    else if (Unit* charm = GetCharm())
+        charm->GetCharmInfo()->SetEnabled(true);
     else
         ResummonPetTemporaryUnSummonedIfAny();
 
@@ -19943,8 +19982,8 @@ float Player::GetReputationPriceDiscount(Creature const* pCreature, bool taxi) c
  */
 bool Player::IsSpellFitByClassAndRace(uint32 spellId, uint32* pReqlevel /*= nullptr*/) const
 {
-    uint32 racemask  = GetRaceMask();
-    uint32 classmask = GetClassMask();
+    uint32 const racemask  = GetRaceMask();
+    uint32 const classmask = GetClassMask();
 
     SkillLineAbilityMapBounds bounds = sSpellMgr.GetSkillLineAbilityMapBoundsBySpellId(spellId);
     if (bounds.first == bounds.second)
@@ -19961,30 +20000,28 @@ bool Player::IsSpellFitByClassAndRace(uint32 spellId, uint32* pReqlevel /*= null
         if (abilityEntry->classmask && (abilityEntry->classmask & classmask) == 0)
             continue;
 
-        SkillRaceClassInfoMapBounds bounds = sSpellMgr.GetSkillRaceClassInfoMapBounds(abilityEntry->skillId);
-        for (SkillRaceClassInfoMap::const_iterator itr = bounds.first; itr != bounds.second; ++itr)
+        SkillRaceClassInfoEntry const* skillRCEntry = GetSkillRaceClassInfo(abilityEntry->skillId, GetRace(), GetClass());
+        if (skillRCEntry)
         {
-            SkillRaceClassInfoEntry const* skillRCEntry = itr->second;
-            if ((skillRCEntry->raceMask & racemask) && (skillRCEntry->classMask & classmask))
-            {
-                if (skillRCEntry->flags & ABILITY_SKILL_NONTRAINABLE)
-                    return false;
+            if (skillRCEntry->flags & ABILITY_SKILL_NONTRAINABLE)
+                return false;
 
-                if (pReqlevel)                              // show trainers list case
+            if (pReqlevel)                              // show trainers list case
+            {
+                if (skillRCEntry->reqLevel)
                 {
-                    if (skillRCEntry->reqLevel)
-                    {
-                        *pReqlevel = skillRCEntry->reqLevel;
-                        return true;
-                    }
-                }
-                else                                        // check availble case at train
-                {
-                    if (skillRCEntry->reqLevel && GetLevel() < skillRCEntry->reqLevel)
-                        return false;
+                    *pReqlevel = skillRCEntry->reqLevel;
+                    return true;
                 }
             }
+            else                                        // check availble case at train
+            {
+                if (skillRCEntry->reqLevel && GetLevel() < skillRCEntry->reqLevel)
+                    return false;
+            }
         }
+        else
+            return false;
 
         return true;
     }
@@ -20988,24 +21025,26 @@ void Player::_LoadSkills(std::unique_ptr<QueryResult> result)
             if (!pSkill)
             {
                 sLog.Out(LOG_BASIC, LOG_LVL_ERROR, "Character %u has skill %u that does not exist.", GetGUIDLow(), skill);
+                CharacterDatabase.PExecute("DELETE FROM `character_skills` WHERE `guid` = '%u' AND `skill` = '%u' ", GetGUIDLow(), skill);
                 continue;
             }
 
             SkillRaceClassInfoEntry const* rcEntry = GetSkillRaceClassInfo(skill, GetRace(), GetClass());
-			if (!rcEntry)
-			{
-				// 亡灵猎人特殊放行（黑暗游侠转职）：没有 race/class 条目也要保留技能
-				if (GetRace() == RACE_UNDEAD && GetClass() == CLASS_HUNTER)
-				{
-					if (value == 0) value = 1;
-					if (skill == 800 && max < 50) max = GetSkillMaxForLevel();
-					if (max == 0) max = GetSkillMaxForLevel();
-					SetSkill(skill, value, max);
-					continue;
-				}
+            if (!rcEntry)
+            {
+                // 亡灵猎人特殊放行（黑暗游侠转职）：没有 race/class 条目也要保留技能
+                if (GetRace() == RACE_UNDEAD && GetClass() == CLASS_HUNTER)
+                {
+                    if (value == 0) value = 1;
+                    if (skill == 800 && max < 50) max = GetSkillMaxForLevel();
+                    if (max == 0) max = GetSkillMaxForLevel();
+                    SetSkill(skill, value, max);
+                    continue;
+                }
 
-				sLog.Out(LOG_BASIC, LOG_LVL_ERROR, "Character %u has forbidden skill %u for his race/class combination", GetGUIDLow(), skill);
-				continue;
+                sLog.Out(LOG_BASIC, LOG_LVL_ERROR, "Character %u has forbidden skill %u for his race/class combination", GetGUIDLow(), skill);
+                CharacterDatabase.PExecute("DELETE FROM `character_skills` WHERE `guid` = '%u' AND `skill` = '%u' ", GetGUIDLow(), skill);
+                continue;
             }
 
             // set fixed skill ranges
@@ -21573,19 +21612,22 @@ Object* Player::GetObjectByTypeMask(ObjectGuid guid, TypeMask typeMask)
 
 void Player::SetRestType(RestType restType, uint32 areaTriggerId /*= 0*/)
 {
-    m_restType = restType;
-    if (m_restType == REST_TYPE_NO)
+    if (restType == REST_TYPE_NO)
         RemoveFlag(PLAYER_FLAGS, PLAYER_FLAGS_RESTING);
     else
     {
         SetFlag(PLAYER_FLAGS, PLAYER_FLAGS_RESTING);
 
         m_innTriggerId = areaTriggerId;
-        m_timeInnEnter = time(nullptr);
 
-        if (sWorld.IsFFAPvPRealm())
+        if (m_restType == REST_TYPE_NO || !GetTimeInnEnter())
+            UpdateInnTime(time(nullptr));
+
+        if (sWorld.IsFFAPvPRealm() && IsFFAPvP())
             SetFFAPvP(false);
     }
+
+    m_restType = restType;
 }
 
 void Player::SendDuelCountdown(uint32 counter) const
