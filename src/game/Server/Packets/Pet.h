@@ -5,6 +5,7 @@
 #include "SharedDefines.h"
 #include "ObjectGuid.h"
 #include "SpellCastTargetsInfo.h"
+#include "nonstd/optional.hpp"
 #include <string>
 
 namespace WorldPackets { namespace Pet
@@ -221,6 +222,8 @@ namespace WorldPackets { namespace Pet
         uint32 spellId = 0;
         uint8 status = 0;  // SPELL_RESULT_STATUS_FAIL
         uint8 reason = 0;  // SpellCastResult enum value
+        nonstd::optional<uint32> failureArg1; // optional argument 1
+        nonstd::optional<uint32> failureArg2; // optional argument 2
 
         explicit PetCastFailed() : ServerPacket(SMSG_PET_CAST_FAILED) {}
         size_t EstimateFinalSize() const override;
