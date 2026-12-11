@@ -13673,7 +13673,14 @@ void Player::FailQuest(uint32 questId)
 {
     if (Quest const* pQuest = sObjectMgr.GetQuestTemplate(questId))
     {
+        // only a quest in the quest log can fail: a quest not taken or already rewarded keeps its status,
+        // and the timer of a timed quest no longer in the quest log just stops
         uint16 log_slot = FindQuestSlot(questId);
+        if (log_slot >= MAX_QUEST_LOG_SIZE)
+        {
+            RemoveTimedQuest(questId);
+            return;
+        }
 
         if (pQuest->HasSpecialFlag(QUEST_SPECIAL_FLAG_REPEATABLE) && !pQuest->HasSpecialFlag(QUEST_SPECIAL_FLAG_TIMED))
         {
@@ -13682,12 +13689,10 @@ void Player::FailQuest(uint32 questId)
             return;
         }
 
+        SetQuestStatus(questId, QUEST_STATUS_FAILED);
+
         // only the state changes in the quest log: the client does not read the time of a failed quest
-        if (log_slot < MAX_QUEST_LOG_SIZE)
-        {
-            SetQuestSlotState(log_slot, QUEST_STATE_FAIL);
-            SetQuestStatus(questId, QUEST_STATUS_FAILED);
-        }
+        SetQuestSlotState(log_slot, QUEST_STATE_FAIL);
 
         if (pQuest->HasSpecialFlag(QUEST_SPECIAL_FLAG_TIMED))
         {
@@ -16167,6 +16172,10 @@ void Player::_LoadQuestStatus(std::unique_ptr<QueryResult> result)
                 questStatusData.m_rewarded = (fields[2].GetUInt8() > 0);
                 questStatusData.m_explored = (fields[3].GetUInt8() > 0);
 
+                // once rewarded, a quest that is not repeatable stays complete, whatever status was saved for it
+                if (questStatusData.m_rewarded && !pQuest->IsRepeatable())
+                    questStatusData.m_status = QUEST_STATUS_COMPLETE;
+
                 time_t quest_time = time_t(fields[4].GetUInt64());
 
                 if (pQuest->HasSpecialFlag(QUEST_SPECIAL_FLAG_TIMED) && !GetQuestRewardStatus(questId) && questStatusData.m_status != QUEST_STATUS_NONE)
@@ -17222,25 +17231,23 @@ void Player::_SaveInventory()
 
 void Player::_SaveQuestStatus()
 {
-    static SqlStatementID insertQuestStatus ;
-
-    static SqlStatementID updateQuestStatus ;
+    static SqlStatementID insertQuestStatus;
+    static SqlStatementID updateQuestStatus;
+    static SqlStatementID deleteQuestStatus;
 
     // we don't need transactions here.
     for (QuestStatusMap::iterator i = mQuestStatus.begin(); i != mQuestStatus.end();)
     {
-        // Nostalrius
-        if (i->second.uState == QUEST_DELETED)
-        {
-            static SqlStatementID deleteQuestStatus ;
-            SqlStatement stmt = CharacterDatabase.CreateStatement(deleteQuestStatus, "DELETE FROM `character_queststatus` WHERE `guid` = ? AND `quest` = ?");
-            stmt.PExecute(GetGUIDLow(), i->first);
-            i = mQuestStatus.erase(i);
-            continue;
-        }
         switch (i->second.uState)
         {
-            case QUEST_NEW :
+            case QUEST_DELETED:
+            {
+                SqlStatement stmt = CharacterDatabase.CreateStatement(deleteQuestStatus, "DELETE FROM `character_queststatus` WHERE `guid` = ? AND `quest` = ?");
+                stmt.PExecute(GetGUIDLow(), i->first);
+                i = mQuestStatus.erase(i);
+                continue;
+            }
+            case QUEST_NEW:
             {
                 SqlStatement stmt = CharacterDatabase.CreateStatement(insertQuestStatus, "INSERT INTO `character_queststatus` (`guid`, `quest`, `status`, `rewarded`, `explored`, `timer`, `mob_count1`, `mob_count2`, `mob_count3`, `mob_count4`, `item_count1`, `item_count2`, `item_count3`, `item_count4`, `reward_choice`) "
                                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
@@ -17257,9 +17264,9 @@ void Player::_SaveQuestStatus()
                     stmt.addUInt32(k);
                 stmt.addUInt32(i->second.m_reward_choice);
                 stmt.Execute();
+                break;
             }
-            break;
-            case QUEST_CHANGED :
+            case QUEST_CHANGED:
             {
                 SqlStatement stmt = CharacterDatabase.CreateStatement(updateQuestStatus, "UPDATE `character_queststatus` SET `status` = ?, `rewarded` = ?, `reward_choice` = ?, `explored` = ?, `timer` = ?,"
                                     "`mob_count1` = ?, `mob_count2` = ?, `mob_count3` = ?, `mob_count4` = ?, `item_count1` = ?, `item_count2` = ?, `item_count3` = ?, `item_count4` = ?  WHERE `guid` = ? AND `quest` = ?");
@@ -17276,11 +17283,14 @@ void Player::_SaveQuestStatus()
                 stmt.addUInt32(GetGUIDLow());
                 stmt.addUInt32(i->first);
                 stmt.Execute();
-            }
-            break;
-            case QUEST_UNCHANGED:
                 break;
+            }
+            case QUEST_UNCHANGED:
+            {
+                break;
+            }
         };
+
         i->second.uState = QUEST_UNCHANGED;
         ++i;
     }
@@ -18081,7 +18091,7 @@ void Player::AddSpellMod(SpellModifier* mod, bool apply)
 
 void Player::SendSpellMod(SpellModifier const* mod) const
 {
-    uint16 Opcode = (mod->type == SPELLMOD_FLAT) ? SMSG_SET_FLAT_SPELL_MODIFIER : SMSG_SET_PCT_SPELL_MODIFIER;
+    uint16 opcode = (mod->type == SPELLMOD_FLAT) ? SMSG_SET_FLAT_SPELL_MODIFIER : SMSG_SET_PCT_SPELL_MODIFIER;
 
     for (int eff = 0; eff < 64; ++eff)
     {
@@ -18094,11 +18104,11 @@ void Player::SendSpellMod(SpellModifier const* mod) const
                 if ((*itr)->type == mod->type && !!((*itr)->mask & _mask))
                     val += (*itr)->value;
             }
-            WorldPacket data(Opcode, (1 + 1 + 4));
-            data << uint8(eff);
-            data << uint8(mod->op);
-            data << int32(val);
-            SendDirectMessage(&data);
+            auto packet = std::make_unique<WorldPackets::Spell::SetSpellModifier>(opcode);
+            packet->effectIndex = eff;
+            packet->modOp = mod->op;
+            packet->value = val;
+            GetSession()->SendPacket(std::move(packet));
         }
     }
 }
@@ -21480,10 +21490,7 @@ void Player::SendSpellCooldown(uint32 spellId, Milliseconds cooldown, ObjectGuid
 {
     auto packet = std::make_unique<WorldPackets::Spell::SpellCooldown>();
     packet->casterGuid = target;
-    WorldPackets::Spell::SpellCooldownEntry cooldownEntry;
-    cooldownEntry.spellId = spellId;
-    cooldownEntry.cooldown = cooldown;
-    packet->cooldownEntries.emplace_back(cooldownEntry);
+    packet->cooldownEntries.emplace_back(spellId, uint32(cooldown.count()));
     GetSession()->SendPacket(std::move(packet));
 }
 
@@ -22796,8 +22803,8 @@ void Player::RemoveAllCooldowns(bool sendOnly /*= false*/)
 void Player::LockOutSpells(SpellSchoolMask schoolMask, uint32 duration)
 {
     TimePoint lockoutExpireTime = std::chrono::milliseconds(duration) + sWorld.GetCurrentClockTime();
-    ByteBuffer cdData;
-    uint32 spellCount = 0;
+    auto packet = std::make_unique<WorldPackets::Spell::SpellCooldown>();
+    packet->casterGuid = GetObjectGuid();
 
     // Send CD to clients
     for (auto ownerSpellItr : GetSpellMap())
@@ -22805,8 +22812,8 @@ void Player::LockOutSpells(SpellSchoolMask schoolMask, uint32 duration)
         if (ownerSpellItr.second.state == PLAYERSPELL_REMOVED)
             continue;
 
-        uint32 unSpellId = ownerSpellItr.first;
-        SpellEntry const* spellEntry = sSpellMgr.GetSpellEntry(unSpellId);
+        uint32 spellId = ownerSpellItr.first;
+        SpellEntry const* spellEntry = sSpellMgr.GetSpellEntry(spellId);
 
         // Not send cooldown for this spells
         if (spellEntry->HasAttribute(SPELL_ATTR_COOLDOWN_ON_EVENT))
@@ -22817,18 +22824,11 @@ void Player::LockOutSpells(SpellSchoolMask schoolMask, uint32 duration)
         bool spellCDFound = GetExpireTime(spellEntry, expireTime, isInfinite);
 
         if ((schoolMask & spellEntry->GetSpellSchoolMask()) && (!spellCDFound || expireTime < lockoutExpireTime))
-        {
-            cdData << uint32(unSpellId);
-            cdData << uint32(duration);                     // in m.secs
-            ++spellCount;
-        }
+            packet->cooldownEntries.emplace_back(spellId, duration);
     }
 
-    WorldPacket data(SMSG_SPELL_COOLDOWN, 8 + 1 + spellCount * 8);
-    data << GetObjectGuid();
-    //data << uint8(0x0);                                     // flags (0x1, 0x2)
-    data.append(cdData);
-    GetSession()->SendPacket(&data);
+    if (!packet->cooldownEntries.empty())
+        GetSession()->SendPacket(std::move(packet));
 
     // store lockout
     SpellCaster::LockOutSpells(schoolMask, duration);
