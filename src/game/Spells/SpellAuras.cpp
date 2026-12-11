@@ -5919,6 +5919,22 @@ void Aura::PeriodicTick(SpellEntry const* sProto, AuraType auraType, uint32 data
             cleanDamage.absorb = absorb;
             cleanDamage.resist = resist;
             pCaster->DealDamage(target, pdamage, &cleanDamage, DOT, spellProto->GetSpellSchoolMask(), spellProto, true, nullptr, GetHolder()->IsReflected());
+
+            // Nightfall (1.5.1 修复)：腐蚀 / 吸取生命的周期伤害按天赋等级触发暗影冥思
+            if (pCaster->GetTypeId() == TYPEID_PLAYER &&
+                spellProto->SpellFamilyName == SPELLFAMILY_WARLOCK &&
+                (spellProto->SpellFamilyFlags & 0xA) &&
+                !pCaster->HasAura(17941))
+            {
+                uint32 nightfallChance = 0;
+                if (pCaster->HasAura(18095))
+                    nightfallChance = 2;
+                else if (pCaster->HasAura(18094))
+                    nightfallChance = 1;
+
+                if (nightfallChance && urand(1, 100) <= nightfallChance)
+                    pCaster->CastSpell(pCaster, 17941, true);
+            }
             // Curse of Doom: If the target dies from this damage, there is a chance that a Doomguard will be summoned.
             if (spellProto->Id == 603 && !target->IsAlive() && !urand(0, 9))
                 pCaster->CastSpell(pCaster, 18662, true);

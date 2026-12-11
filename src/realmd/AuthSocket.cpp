@@ -871,6 +871,8 @@ void AuthSocket::_HandleLogonProof__PostRecv(std::shared_ptr<sAuthLogonProof_C c
             });
             return;
         }
+		// 登录器会话检查已关闭（本地测试：允许客户端直连）
+		// 需要恢复时删掉下面的 #if 0 / #endif 即可
 		// 检查本机是否有登录器会话，如果有则只允许会话对应的账号登录
 		{
 			auto result = LoginDatabase.PQuery("SELECT username FROM launcher_sessions WHERE public_ip = '%s'", GetRemoteIpString().c_str());

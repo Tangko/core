@@ -465,6 +465,100 @@ void Spell::EffectSchoolDMG(SpellEffectIndex effect_idx)
 void Spell::EffectDummy(SpellEffectIndex effIdx)
 {
     // 女妖之嚎：10 码内敌人减速 90%，持续 3 秒
+    if (m_spellInfo->Id == 35008 && m_casterUnit && unitTarget && unitTarget->IsAlive())
+    {
+        Item* drWeapon = nullptr;
+        if (m_casterUnit->GetTypeId() == TYPEID_PLAYER)
+            drWeapon = ((Player*)m_casterUnit)->GetWeaponForAttack(BASE_ATTACK);
+        if (!drWeapon || (drWeapon->GetProto()->SubClass != ITEM_SUBCLASS_WEAPON_DAGGER &&
+                          drWeapon->GetProto()->SubClass != ITEM_SUBCLASS_WEAPON_SWORD))
+        {
+            if (m_casterUnit->GetTypeId() == TYPEID_PLAYER && ((Player*)m_casterUnit)->GetSession())
+                ((Player*)m_casterUnit)->GetSession()->SendNotification("\xE9\x9C\x80\xE8\xA6\x81\xE8\xA3\x85\xE5\xA4\x87\xE5\x8C\x95\xE9\xA6\x96\xE6\x88\x96\xE5\x8D\x95\xE6\x89\x8B\xE5\x89\x91\xE3\x80\x82");
+            return;
+        }
+        uint32 wmin = m_casterUnit->GetWeaponDamageRange(BASE_ATTACK, MINDAMAGE);
+        uint32 wmax = m_casterUnit->GetWeaponDamageRange(BASE_ATTACK, MAXDAMAGE);
+        if (wmax < wmin) wmax = wmin;
+        float spd = float(m_casterUnit->GetAttackTime(BASE_ATTACK)) / 1000.0f;
+        float ap = float(m_casterUnit->GetTotalAttackPowerValue(BASE_ATTACK));
+        int32 dmg = int32(float(urand(wmin, wmax) + int32(ap / 14.0f * spd)) * 0.8f);
+        if (dmg < 1) dmg = 1;
+        m_casterUnit->SendSpellNonMeleeDamageLog(unitTarget, m_spellInfo->Id, dmg, SPELL_SCHOOL_MASK_SHADOW, 0, 0, false, 0, false);
+        m_casterUnit->DealDamage(unitTarget, dmg, nullptr, DIRECT_DAMAGE, SPELL_SCHOOL_MASK_SHADOW, m_spellInfo, false);
+        m_casterUnit->CastSpell(unitTarget, 35002, true);
+        return;
+    }
+
+    // 暗影帷幕：8 秒内每秒对 10 码内敌人造成 50 点暗影伤害
+    if (m_spellInfo->Id == 35010 && m_casterUnit)
+    {
+        float dx = 0.0f, dy = 0.0f, dz = 0.0f;
+        m_targets.getDestination(dx, dy, dz);
+        if (dx == 0.0f && dy == 0.0f)
+        {
+            dx = m_casterUnit->GetPositionX();
+            dy = m_casterUnit->GetPositionY();
+            dz = m_casterUnit->GetPositionZ();
+        }
+        std::list<Unit*> targets;
+        MaNGOS::AnyUnfriendlyUnitInObjectRangeCheck check(m_casterUnit, m_casterUnit, 45.0f);
+        MaNGOS::UnitListSearcher<MaNGOS::AnyUnfriendlyUnitInObjectRangeCheck> searcher(targets, check);
+        Cell::VisitAllObjects(m_casterUnit, searcher, 45.0f);
+        for (Unit* t : targets)
+        {
+            if (!t || !t->IsAlive()) continue;
+            if (t->GetDistance2d(dx, dy) > 10.0f) continue;
+            m_casterUnit->CastSpell(t, 35011, true);
+        }
+        return;
+    }
+
+    // 夜影：向身后瞬移 15 码
+    if (m_spellInfo->Id == 35012 && m_casterUnit)
+    {
+        Player* drP = m_casterUnit->GetTypeId() == TYPEID_PLAYER ? (Player*)m_casterUnit : nullptr;
+        float ori = m_casterUnit->GetOrientation();
+        float srcX = m_casterUnit->GetPositionX();
+        float srcY = m_casterUnit->GetPositionY();
+        float srcZ = m_casterUnit->GetPositionZ() + 1.0f;
+        bool moved = false;
+        for (float dist : { 15.0f, 10.0f, 5.0f })
+        {
+            float x = srcX - dist * cos(ori);
+            float y = srcY - dist * sin(ori);
+            float z = m_casterUnit->GetPositionZ();
+            m_casterUnit->GetMap()->GetLosHitPosition(srcX, srcY, srcZ, x, y, z, -0.5f);
+            float groundZ = m_casterUnit->GetMap()->GetHeight(x, y, z, true);
+            if (fabs(groundZ - m_casterUnit->GetPositionZ()) > 2.0f)
+                continue;
+            if (sqrt((x - srcX) * (x - srcX) + (y - srcY) * (y - srcY)) < 1.0f)
+                continue;
+            m_casterUnit->NearTeleportTo(x, y, groundZ, ori);
+            moved = true;
+            break;
+        }
+        if (!moved && drP)
+            if (SpellEntry const* se = sSpellMgr.GetSpellEntry(35012))
+                drP->RemoveSpellCooldown(se, true);
+        return;
+    }
+
+    // 黑暗降临：10 秒内每秒恢复 10 点黑暗能量
+    if (m_spellInfo->Id == 35013 && m_casterUnit)
+    {
+        ObjectGuid drGuid = m_casterUnit->GetObjectGuid();
+        for (int tick = 1; tick <= 10; ++tick)
+        {
+            m_casterUnit->m_Events.AddLambdaEventAtOffset([drGuid] {
+                Player* p = sObjectAccessor.FindPlayer(drGuid);
+                if (p && p->IsInWorld())
+                    p->EnergizeBySpell(p, 35013, 10, POWER_MANA);
+            }, tick * 1000);
+        }
+        return;
+    }
+
     if (m_spellInfo->Id == 35005 && m_casterUnit)
     {
         std::list<Unit*> targets;
@@ -472,7 +566,7 @@ void Spell::EffectDummy(SpellEffectIndex effIdx)
         MaNGOS::UnitListSearcher<MaNGOS::AnyUnfriendlyUnitInObjectRangeCheck> searcher(targets, check);
         Cell::VisitAllObjects(m_casterUnit, searcher, 10.0f);
         for (Unit* t : targets)
-            m_casterUnit->CastSpell(t, 35090, true);
+            m_casterUnit->CastSpell(t, 35007, true);
         return;
     }
 

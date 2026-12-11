@@ -13406,7 +13406,7 @@ void Player::RewardQuest(Quest const* pQuest, uint32 reward, WorldObject* questE
             LearnSpell(35006, false);   // 自动射击（黑暗游侠版，5-30码）
             LearnSpell(35001, false);   // 凋零射击（测试赠送）
             LearnSpell(35004, false);   // 黑暗之箭（测试赠送）
-            LearnSpell(35002, false);   // 女妖印记
+            LearnSpell(35008, false);   // 暗影匕首
             RemoveSpell(75, false, false);   // 移除原版自动射击
             if (!GetSkillValue(SKILL_DEFENSE)) SetSkill(SKILL_DEFENSE, 1, GetSkillMaxForLevel());
             if (!GetSkillValue(SKILL_UNARMED)) SetSkill(SKILL_UNARMED, 1, GetSkillMaxForLevel());

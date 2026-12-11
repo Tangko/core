@@ -67,29 +67,40 @@ bool QuestRewarded_DarkRanger(Player* player, Creature* creature, Quest const* q
     if (questId != QUEST_BANSHEE_TRIAL)
         return false;
 
-    if (!player->HasExpansionUnlock(UNLOCK_DARK_RANGER) || player->GetClass() == CLASS_HUNTER)
+    if (!player->HasExpansionUnlock(UNLOCK_DARK_RANGER))
         return true;
 
-    player->ResetTalents(true);
-    player->SetByteValue(UNIT_FIELD_BYTES_0, UNIT_BYTES_0_OFFSET_CLASS, CLASS_HUNTER);
-
-    player->SetSkill(SKILL_BOWS, 0, 1, 300);
-    player->SetSkill(SKILL_CROSSBOWS, 0, 1, 300);
-    player->SetSkill(SKILL_GUNS, 0, 1, 300);
-    player->SetSkill(SKILL_DAGGERS, 0, 1, 300);
-
-    for (int i = 0; i < 10; ++i)
-        player->CastSpell(player, SPELL_MALT_ALE, true);
-
-    player->CastSpell(player, SPELL_DRUNKEN_STUPOR, true);
-
-    player->m_Events.AddLambdaEventAtOffset([player]
+    if (player->GetClass() != CLASS_HUNTER)
     {
-        if (player && player->GetSession())
-            player->GetSession()->LogoutPlayer(true);
-    }, 5000);
+        player->ResetTalents(true);
+        player->SetByteValue(UNIT_FIELD_BYTES_0, UNIT_BYTES_0_OFFSET_CLASS, CLASS_HUNTER);
 
-    Notify(player, LocText(player, "\xE9\x9C\x80\xE8\xA6\x81\xE4\xBA\xA1\xE7\x81\xB5\xE7\xA7\x8D\xE6\x97\x8F\xE5\xB9\xB6\xE8\xA7\xA3\xE9\x94\x81\xE9\xBB\x91\xE6\x9A\x97\xE6\xB8\xB8\xE4\xBE\xA0\xE6\x8B\x93\xE5\xB1\x95\xE6\x89\x8D\xE8\x83\xBD\xE7\xBB\xA7\xE7\xBB\xAD\xE3\x80\x82", "Requires the Undead race and the Dark Ranger Expansion to continue."));
+        player->SetSkill(SKILL_BOWS, 0, 1, 300);
+        player->SetSkill(SKILL_CROSSBOWS, 0, 1, 300);
+        player->SetSkill(SKILL_GUNS, 0, 1, 300);
+        player->SetSkill(SKILL_DAGGERS, 0, 1, 300);
+
+        for (int i = 0; i < 10; ++i)
+            player->CastSpell(player, SPELL_MALT_ALE, true);
+
+        player->CastSpell(player, SPELL_DRUNKEN_STUPOR, true);
+
+        player->m_Events.AddLambdaEventAtOffset([player]
+        {
+            if (player && player->GetSession())
+                player->GetSession()->LogoutPlayer(true);
+        }, 5000);
+    }
+
+    // 黑暗游侠技能：完成任务后直接学会（亡灵猎人本身也算已转职）
+    if (!player->HasSkill(800))
+        player->SetSkill(800, 1, 300);
+
+    static uint32 const darkRangerSpells[] = { 35000, 35001, 35003, 35004, 35005, 35006, 35008, 35010, 35012, 35013, 35020 };
+    for (uint32 spellId : darkRangerSpells)
+        if (!player->HasSpell(spellId))
+            player->LearnSpell(spellId, false);
+
     return true;
 }
 
